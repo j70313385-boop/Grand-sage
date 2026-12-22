@@ -1,0 +1,3 @@
+<resources>
+    <string name="phone_accessibility_description">Grand Sage n'inspecte l'interface visible qu'après une commande explicite, pour chercher un libellé précis; il ne conserve pas le texte de l'écran et n'active jamais les champs de saisie.</string>
+</resources>

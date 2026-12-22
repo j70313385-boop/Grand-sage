@@ -33,3 +33,11 @@ API usage may incur charges according to the provider. The app itself does not p
 Grand Sage can open an installed app, search the web, open the phone dialer, prepare an SMS draft, and schedule local reminders. The assistant may propose one of these actions in chat; the app shows a confirmation before carrying it out. Calls are never placed directly, and SMS messages are never sent directly: Android opens the dialer or message composer for the user to review.
 
 Reminders use Android notifications and are restored after a reboot. Android may delay them to save battery; notification permission is requested only when scheduling the first reminder. Grand Sage does not read other apps' screens, contacts, messages, or notification contents.
+
+### Offline commands and optional screen control
+
+The chat input recognizes a small, fixed French command set before it contacts any AI provider. Examples: `ouvre YouTube`, `rappelle-moi de marcher dans 20 minutes`, `rappelle-moi d'appeler maman à 18h30`, `retour`, `accueil`, `ouvre les notifications`, `ouvre les paramètres rapides`, `appelle 0612345678`, and `prépare un SMS à 0612345678 : je serai en retard`. These commands use Android intents or local alarms and require no AI key or internet connection; opening a website or sending a message still depends on the relevant app/network. Every action requires confirmation, calls open the dialer, and SMS opens an unsent draft. Grand Sage acts only on a command or request from the user; it does not initiate phone actions on its own.
+
+For back/home/notification-shade actions and a user-requested exact-text tap in another app, tap **Activer le contrôle d’écran** and enable the service yourself in Android Accessibility settings. Android requires that opt-in for cross-app control. The service only searches the current visible window after a specific tap command is confirmed, does not store screen text, skips editable/password fields, and refuses common send/payment/delete/permission button labels. It does not read messages or contacts, type text, take screenshots, or perform arbitrary background actions. You can turn the service off in Android settings at any time.
+
+Offline command recognition is text-based. Voice recognition is not yet connected to the chat, and this repository does not include its offline French Vosk model.

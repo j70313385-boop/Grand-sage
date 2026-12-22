@@ -111,7 +111,12 @@ class MainActivity : Activity() {
         status = label("Prêt.", 14f, top = 8)
         content.addView(status)
         content.addView(label("Compétences téléphone", 20f, top = 18))
-        content.addView(label("Les actions s’ouvrent dans les apps Android. Les appels et SMS ne sont jamais envoyés automatiquement.", 14f))
+        content.addView(label("Commandes locales sans IA : « ouvre YouTube », « rappelle-moi de marcher dans 20 minutes », « retour », « accueil », « appuie sur Continuer ». Les actions demandent confirmation.", 14f))
+        content.addView(button("Activer le contrôle d’écran") {
+            PhoneSkills.openAccessibilitySettings(this)
+            status.text = "Dans Accessibilité, active « Grand Sage — contrôle sur commande ». Tu peux le désactiver à tout moment."
+        })
+        content.addView(label("Grand Sage n’inspecte le texte visible que lorsqu’un tap précis est demandé; il ne lit ni ne saisit les mots de passe et ne conserve pas le contenu des écrans.", 13f))
         content.addView(button("Ouvrir une application") { showAppPicker() })
         content.addView(button("Chercher sur le Web") { showWebSearchDialog() })
         content.addView(button("Préparer un SMS") { showSmsDialog() })
@@ -200,6 +205,18 @@ class MainActivity : Activity() {
         val prompt = promptInput.text.toString().trim()
         if (prompt.isEmpty()) {
             status.text = "Écris un message avant de l'envoyer."
+            return
+        }
+        val localAction = try {
+            OfflineCommandInterpreter.parse(this, prompt)
+        } catch (error: Exception) {
+            status.text = error.message ?: "La commande locale n'a pas pu être interprétée."
+            return
+        }
+        if (localAction != null) {
+            appendTranscript("Toi", prompt)
+            status.text = "Commande locale : aucune IA ni connexion n’est utilisée."
+            confirmPhoneAction(localAction)
             return
         }
         if (!saveSettings(showStatus = false)) return
@@ -467,6 +484,21 @@ class MainActivity : Activity() {
                 message = "${action.title}\n${java.text.DateFormat.getDateTimeInstance().format(Date(action.triggerAtMillis))}"
                 positive = "Programmer"
             }
+            is PhoneSkillAction.Navigate -> {
+                title = "Confirmer l’action Android ?"
+                message = when (action.action) {
+                    NavigationAction.BACK -> "Revenir à l’écran précédent."
+                    NavigationAction.HOME -> "Afficher l’écran d’accueil."
+                    NavigationAction.NOTIFICATIONS -> "Ouvrir le panneau de notifications."
+                    NavigationAction.QUICK_SETTINGS -> "Ouvrir les paramètres rapides."
+                }
+                positive = "Continuer"
+            }
+            is PhoneSkillAction.TapVisibleText -> {
+                title = "Toucher cet élément visible ?"
+                message = "Grand Sage cherchera exactement « ${action.text} » dans l’écran actuel. Il ignorera les champs de saisie et ne conserve pas le texte de l’écran."
+                positive = "Toucher"
+            }
         }
         AlertDialog.Builder(this)
             .setTitle(title)
@@ -497,6 +529,24 @@ class MainActivity : Activity() {
                     status.text = "Brouillon ouvert; le SMS n'a pas été envoyé."
                 }
                 is PhoneSkillAction.Reminder -> requestReminderPermissionOrSchedule(action)
+                is PhoneSkillAction.Navigate -> {
+                    if (!PhoneAccessibilityService.isEnabled(this)) {
+                        status.text = "Active d’abord le contrôle d’écran dans Accessibilité Android."
+                    } else if (PhoneAccessibilityService.performNavigation(action.action)) {
+                        status.text = "Action Android exécutée."
+                    } else {
+                        status.text = "Android n’a pas accepté cette action."
+                    }
+                }
+                is PhoneSkillAction.TapVisibleText -> {
+                    if (!PhoneAccessibilityService.isEnabled(this)) {
+                        status.text = "Active d’abord le contrôle d’écran dans Accessibilité Android."
+                    } else if (PhoneAccessibilityService.clickVisibleText(action.text)) {
+                        status.text = "Élément « ${action.text} » touché."
+                    } else {
+                        status.text = "Aucun élément cliquable portant exactement ce libellé n’a été trouvé sur l’écran actuel."
+                    }
+                }
             }
         } catch (error: Exception) {
             status.text = error.message ?: "Cette compétence n'a pas pu être exécutée."
@@ -557,11 +607,11 @@ class MainActivity : Activity() {
     private companion object {
         const val SYSTEM_PROMPT = """
             Tu es Grand Sage, un assistant IA francophone clair, fiable et bienveillant.
-            Anticipe un besoin évident en proposant une compétence téléphone pertinente quand elle aide réellement la demande, mais ne prétends jamais l'avoir exécutée.
-            Si l'utilisateur demande ou implique clairement une action téléphone disponible, ajoute à la fin un seul bloc [[PHONE_ACTION]]JSON[[/PHONE_ACTION]].
-            Types autorisés: open_app avec query; web_search avec query; dial avec phone; compose_sms avec phone et message; reminder avec title et at au format ISO-8601 avec fuseau.
+            Réponds aux demandes de l'utilisateur et n'exécute aucune action téléphone non demandée. Si une demande explicite correspond à une action disponible, ajoute à la fin un seul bloc [[PHONE_ACTION]]JSON[[/PHONE_ACTION]].
+            Types autorisés: open_app avec query; web_search avec query; dial avec phone; compose_sms avec phone et message; reminder avec title et at au format ISO-8601 avec fuseau; navigate avec action BACK, HOME, NOTIFICATIONS ou QUICK_SETTINGS; tap_visible_text avec text exactement demandé par l'utilisateur.
             N'utilise dial que pour ouvrir le composeur, jamais pour appeler directement. compose_sms ouvre un brouillon, jamais un envoi direct.
             Les rappels doivent être dans le futur et respecter la date et l'heure explicitement demandées. N'invente jamais un destinataire, un numéro, une heure ou un texte de SMS.
+            navigate et tap_visible_text requièrent le service Accessibilité Android activé manuellement et le tap doit correspondre exactement à un libellé visible non éditable. Ne clique jamais sur un bouton d'envoi, achat, paiement, suppression, autorisation ou confirmation de sécurité.
             N'ajoute aucun bloc d'action si la demande est ambiguë ou ne correspond pas à ces types. Une confirmation humaine sera demandée avant chaque action.
         """
         const val MAX_CONTEXT_MESSAGES = 40

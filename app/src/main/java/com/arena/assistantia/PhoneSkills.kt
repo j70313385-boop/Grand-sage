@@ -13,10 +13,42 @@ sealed class PhoneSkillAction {
     data class Dial(val phone: String) : PhoneSkillAction()
     data class ComposeSms(val phone: String, val message: String) : PhoneSkillAction()
     data class Reminder(val title: String, val triggerAtMillis: Long) : PhoneSkillAction()
+    data class Navigate(val action: NavigationAction) : PhoneSkillAction()
+    data class TapVisibleText(val text: String) : PhoneSkillAction()
+}
+
+enum class NavigationAction {
+    BACK,
+    HOME,
+    NOTIFICATIONS,
+    QUICK_SETTINGS
 }
 
 data class ParsedAssistantMessage(val text: String, val action: PhoneSkillAction?)
 data class LaunchableApp(val label: String, val packageName: String)
+
+object PhoneActionSafety {
+    private val sensitiveActionLabels = setOf(
+        "envoyer", "envoyer maintenant", "send", "send now",
+        "payer", "paiement", "pay", "purchase", "acheter", "buy",
+        "supprimer", "delete", "effacer", "vider",
+        "autoriser", "allow", "accepter", "accept", "grant",
+        "confirmer le paiement", "confirm payment", "valider l achat",
+        "transferer", "transfer", "signer", "sign"
+    )
+
+    fun isSensitiveActionLabel(value: String): Boolean {
+        val normalized = normalize(value)
+        return sensitiveActionLabels.any { normalized == it || normalized.startsWith("$it ") }
+    }
+
+    private fun normalize(value: String): String =
+        java.text.Normalizer.normalize(value.trim().lowercase(), java.text.Normalizer.Form.NFD)
+            .replace(Regex("\\p{Mn}+"), "")
+            .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
+            .trim()
+            .replace(Regex("\\s+"), " ")
+}
 
 object PhoneSkillParser {
     private const val OPEN_TAG = "[[PHONE_ACTION]]"
@@ -47,6 +79,16 @@ object PhoneSkillParser {
             "compose_sms" -> PhoneSkillAction.ComposeSms(
                 phone = json.requiredPhone(),
                 message = json.requiredText("message", 4000)
+            )
+            "navigate" -> PhoneSkillAction.Navigate(
+                NavigationAction.valueOf(json.requiredText("action", 32).uppercase())
+            )
+            "tap_visible_text" -> PhoneSkillAction.TapVisibleText(
+                json.requiredText("text", 100).also { text ->
+                    require(!PhoneActionSafety.isSensitiveActionLabel(text)) {
+                        "Par sécurité, Grand Sage refuse ce libellé de bouton."
+                    }
+                }
             )
             "reminder" -> {
                 val title = json.requiredText("title", 120)
@@ -119,5 +161,12 @@ object PhoneSkills {
         val intent = Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", phone, null))
             .putExtra("sms_body", message)
         context.startActivity(Intent.createChooser(intent, "Choisir l'application de messagerie"))
+    }
+
+    fun openAccessibilitySettings(context: Context) {
+        context.startActivity(
+            Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
     }
 }
