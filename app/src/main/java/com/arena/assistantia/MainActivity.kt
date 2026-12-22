@@ -18,6 +18,7 @@ import com.arena.assistantia.api.ApiConfiguration
 import com.arena.assistantia.api.ApiProvider
 import com.arena.assistantia.api.ApiSettingsStore
 import com.arena.assistantia.api.ChatMessage
+import com.arena.assistantia.profile.ProfileManager
 import com.arena.assistantia.security.ApiKeyVault
 import java.util.concurrent.Executors
 
@@ -85,7 +86,7 @@ class MainActivity : Activity() {
         keyInput = EditText(this).apply {
             hint = "Clé API — laisser vide pour garder la clé enregistrée"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            singleLine = true
+            setSingleLine(true)
         }
         content.addView(keyInput)
 
@@ -241,7 +242,7 @@ class MainActivity : Activity() {
     private fun textInput(hintText: String): EditText =
         EditText(this).apply {
             hint = hintText
-            singleLine = true
+            setSingleLine(true)
         }
 
     private fun button(text: String, action: () -> Unit): Button =

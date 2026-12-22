@@ -217,8 +217,8 @@ object VoskManager {
 
     fun release() {
         stopListening()
-        recognizer?.delete()
-        model?.delete()
+        recognizer?.close()
+        model?.close()
         android.util.Log.i("VoskManager", "🔓 Vosk libéré")
     }
 }
