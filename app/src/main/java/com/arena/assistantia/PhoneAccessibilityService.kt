@@ -1,6 +1,7 @@
 package com.arena.assistantia
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityButtonController
 import android.content.Context
 import android.content.Intent
 import android.graphics.PixelFormat
@@ -29,20 +30,31 @@ class PhoneAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         activeService = this
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            accessibilityButtonController.registerAccessibilityButtonCallback(
+                accessibilityButtonCallback,
+                mainHandler
+            )
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
 
     override fun onInterrupt() = Unit
 
-    override fun onAccessibilityButtonClicked() {
-        showCommandOverlay()
-    }
-
     override fun onDestroy() {
         removeCommandOverlay()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            accessibilityButtonController.unregisterAccessibilityButtonCallback(accessibilityButtonCallback)
+        }
         if (activeService === this) activeService = null
         super.onDestroy()
+    }
+
+    private val accessibilityButtonCallback = object : AccessibilityButtonController.AccessibilityButtonCallback() {
+        override fun onClicked(controller: AccessibilityButtonController) {
+            showCommandOverlay()
+        }
     }
 
     fun performNavigation(action: NavigationAction): Boolean {
