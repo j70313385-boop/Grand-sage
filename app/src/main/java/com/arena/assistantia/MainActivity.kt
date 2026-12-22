@@ -245,286 +245,286 @@ class MainActivity : Activity() {
                     sendButton.isEnabled = true
                 }
             }
-
-            @Suppress("DEPRECATION")
-            override fun onRequestPermissionsResult(
-                requestCode: Int,
-                permissions: Array<out String>,
-                grantResults: IntArray
-            ) {
-                super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-                if (requestCode != REQUEST_NOTIFICATION_PERMISSION) return
-                val reminder = reminderAwaitingPermission
-                reminderAwaitingPermission = null
-                if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED && reminder != null) {
-                    scheduleReminder(reminder)
-                } else {
-                    status.text = "Permission de notification refusée : le rappel n'a pas été programmé."
-                }
-            }
-
-            private fun showAppPicker(query: String? = null) {
-                val allApps = PhoneSkills.launchableApps(this)
-                val matchingApps = if (query.isNullOrBlank()) {
-                    allApps
-                } else {
-                    allApps.filter { it.label.contains(query, ignoreCase = true) }
-                }
-                if (matchingApps.isEmpty()) {
-                    status.text = if (query.isNullOrBlank()) {
-                        "Aucune application lançable n'a été trouvée."
-                    } else {
-                        "Aucune application ne correspond à « $query »."
-                    }
-                    return
-                }
-                val options = matchingApps.take(MAX_APP_CHOICES)
-                AlertDialog.Builder(this)
-                    .setTitle("Choisir une application")
-                    .setItems(options.map { it.label }.toTypedArray()) { _, which ->
-                        val selected = options[which]
-                        confirmPhoneAction(PhoneSkillAction.OpenApp(selected.label, selected.packageName, selected.label))
-                    }
-                    .setNegativeButton("Annuler", null)
-                    .show()
-            }
-
-            private fun showWebSearchDialog() {
-                val input = textInput("Que veux-tu chercher ?")
-                AlertDialog.Builder(this)
-                    .setTitle("Recherche Web")
-                    .setView(input)
-                    .setNegativeButton("Annuler", null)
-                    .setPositiveButton("Continuer") { _, _ ->
-                        val query = input.text.toString().trim()
-                        if (query.isNotEmpty()) confirmPhoneAction(PhoneSkillAction.WebSearch(query))
-                    }
-                    .show()
-            }
-
-            private fun showDialDialog() {
-                val input = textInput("Numéro de téléphone").apply {
-                    inputType = InputType.TYPE_CLASS_PHONE
-                }
-                AlertDialog.Builder(this)
-                    .setTitle("Ouvrir le composeur")
-                    .setView(input)
-                    .setNegativeButton("Annuler", null)
-                    .setPositiveButton("Continuer") { _, _ ->
-                        val phone = input.text.toString().trim()
-                        if (isValidPhone(phone)) confirmPhoneAction(PhoneSkillAction.Dial(phone))
-                        else status.text = "Entre un numéro de téléphone valide."
-                    }
-                    .show()
-            }
-
-            private fun showSmsDialog() {
-                val form = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding(dp(20), dp(8), dp(20), 0)
-                }
-                val phoneInput = textInput("Numéro du destinataire").apply {
-                    inputType = InputType.TYPE_CLASS_PHONE
-                }
-                val messageInput = textInput("Message à préparer").apply {
-                    setSingleLine(false)
-                    minLines = 3
-                    gravity = Gravity.TOP or Gravity.START
-                    inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-                }
-                form.addView(phoneInput)
-                form.addView(messageInput)
-                AlertDialog.Builder(this)
-                    .setTitle("Préparer un SMS")
-                    .setView(form)
-                    .setNegativeButton("Annuler", null)
-                    .setPositiveButton("Vérifier") { _, _ ->
-                        val phone = phoneInput.text.toString().trim()
-                        val message = messageInput.text.toString().trim()
-                        if (isValidPhone(phone) && message.isNotEmpty()) {
-                            confirmPhoneAction(PhoneSkillAction.ComposeSms(phone, message))
-                        } else {
-                            status.text = "Entre un numéro valide et un message."
-                        }
-                    }
-                    .show()
-            }
-
-            private fun showReminderDialog() {
-                val input = textInput("Ex. : Appeler le dentiste")
-                AlertDialog.Builder(this)
-                    .setTitle("Nouveau rappel")
-                    .setView(input)
-                    .setNegativeButton("Annuler", null)
-                    .setPositiveButton("Choisir l'heure") { _, _ ->
-                        val title = input.text.toString().trim()
-                        if (title.isNotEmpty()) chooseReminderTime(title)
-                        else status.text = "Donne un titre au rappel."
-                    }
-                    .show()
-            }
-
-            private fun chooseReminderTime(title: String) {
-                val now = Calendar.getInstance()
-                DatePickerDialog(
-                    this,
-                    { _, year, month, day ->
-                        TimePickerDialog(
-                            this,
-                            { _, hour, minute ->
-                                val trigger = Calendar.getInstance().apply {
-                                    set(year, month, day, hour, minute, 0)
-                                    set(Calendar.MILLISECOND, 0)
-                                }.timeInMillis
-                                if (trigger <= System.currentTimeMillis()) {
-                                    status.text = "Choisis une heure située dans le futur."
-                                } else {
-                                    confirmPhoneAction(PhoneSkillAction.Reminder(title, trigger))
-                                }
-                            },
-                            now.get(Calendar.HOUR_OF_DAY),
-                            now.get(Calendar.MINUTE),
-                            DateFormat.is24HourFormat(this)
-                        ).show()
-                    },
-                    now.get(Calendar.YEAR),
-                    now.get(Calendar.MONTH),
-                    now.get(Calendar.DAY_OF_MONTH)
-                ).apply {
-                    datePicker.minDate = now.timeInMillis
-                }.show()
-            }
-
-            private fun showReminders() {
-                val reminders = try {
-                    ReminderScheduler.all(this)
-                } catch (error: Exception) {
-                    status.text = error.message ?: "Impossible de charger les rappels."
-                    return
-                }
-                if (reminders.isEmpty()) {
-                    status.text = "Aucun rappel programmé."
-                    return
-                }
-                val options = reminders.map {
-                    "${it.title} — ${java.text.DateFormat.getDateTimeInstance().format(Date(it.triggerAtMillis))}"
-                }.toTypedArray()
-                AlertDialog.Builder(this)
-                    .setTitle("Rappels programmés")
-                    .setItems(options) { _, which ->
-                        val reminder = reminders[which]
-                        AlertDialog.Builder(this)
-                            .setTitle("Supprimer ce rappel ?")
-                            .setMessage(options[which])
-                            .setNegativeButton("Garder", null)
-                            .setPositiveButton("Supprimer") { _, _ ->
-                                try {
-                                    ReminderScheduler.cancel(this, reminder.id)
-                                    status.text = "Rappel supprimé."
-                                } catch (error: Exception) {
-                                    status.text = error.message ?: "Impossible de supprimer le rappel."
-                                }
-                            }
-                            .show()
-                    }
-                    .setNegativeButton("Fermer", null)
-                    .show()
-            }
-
-            private fun confirmPhoneAction(action: PhoneSkillAction) {
-                if (action is PhoneSkillAction.OpenApp && action.packageName == null) {
-                    showAppPicker(action.query)
-                    return
-                }
-                val title: String
-                val message: String
-                val positive: String
-                when (action) {
-                    is PhoneSkillAction.OpenApp -> {
-                        title = "Ouvrir une application ?"
-                        message = action.label ?: action.query
-                        positive = "Ouvrir"
-                    }
-                    is PhoneSkillAction.WebSearch -> {
-                        title = "Lancer une recherche Web ?"
-                        message = action.query
-                        positive = "Rechercher"
-                    }
-                    is PhoneSkillAction.Dial -> {
-                        title = "Ouvrir le composeur ?"
-                        message = "Le numéro ${action.phone} sera placé dans le composeur. Aucun appel ne sera lancé."
-                        positive = "Ouvrir le composeur"
-                    }
-                    is PhoneSkillAction.ComposeSms -> {
-                        title = "Préparer un SMS ?"
-                        message = "Destinataire : ${action.phone}\n\n${action.message}\n\nLe SMS ne sera pas envoyé sans ton action dans l'application de messagerie."
-                        positive = "Ouvrir le brouillon"
-                    }
-                    is PhoneSkillAction.Reminder -> {
-                        title = "Programmer ce rappel ?"
-                        message = "${action.title}\n${java.text.DateFormat.getDateTimeInstance().format(Date(action.triggerAtMillis))}"
-                        positive = "Programmer"
-                    }
-                }
-                AlertDialog.Builder(this)
-                    .setTitle(title)
-                    .setMessage(message)
-                    .setNegativeButton("Annuler", null)
-                    .setPositiveButton(positive) { _, _ -> executePhoneAction(action) }
-                    .show()
-            }
-
-            private fun executePhoneAction(action: PhoneSkillAction) {
-                try {
-                    when (action) {
-                        is PhoneSkillAction.OpenApp -> {
-                            val packageName = action.packageName ?: return showAppPicker(action.query)
-                            if (PhoneSkills.openApp(this, packageName)) status.text = "Application ouverte."
-                            else status.text = "Cette application n'est plus disponible."
-                        }
-                        is PhoneSkillAction.WebSearch -> {
-                            PhoneSkills.searchWeb(this, action.query)
-                            status.text = "Recherche ouverte dans le navigateur."
-                        }
-                        is PhoneSkillAction.Dial -> {
-                            PhoneSkills.openDialer(this, action.phone)
-                            status.text = "Composeur ouvert; aucun appel n'a été passé."
-                        }
-                        is PhoneSkillAction.ComposeSms -> {
-                            PhoneSkills.composeSms(this, action.phone, action.message)
-                            status.text = "Brouillon ouvert; le SMS n'a pas été envoyé."
-                        }
-                        is PhoneSkillAction.Reminder -> requestReminderPermissionOrSchedule(action)
-                    }
-                } catch (error: Exception) {
-                    status.text = error.message ?: "Cette compétence n'a pas pu être exécutée."
-                }
-            }
-
-            private fun requestReminderPermissionOrSchedule(reminder: PhoneSkillAction.Reminder) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                    checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                ) {
-                    reminderAwaitingPermission = reminder
-                    requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATION_PERMISSION)
-                    return
-                }
-                scheduleReminder(reminder)
-            }
-
-            private fun scheduleReminder(reminder: PhoneSkillAction.Reminder) {
-                try {
-                    ReminderScheduler.schedule(this, reminder.title, reminder.triggerAtMillis)
-                    status.text = "Rappel programmé. Android peut retarder légèrement les notifications pour économiser la batterie."
-                } catch (error: Exception) {
-                    status.text = error.message ?: "Impossible de programmer le rappel."
-                }
-            }
-
-            private fun isValidPhone(phone: String): Boolean =
-                phone.matches(Regex("[+0-9() .-]{4,32}")) && phone.any(Char::isDigit)
         }
     }
+
+    @Suppress("DEPRECATION")
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQUEST_NOTIFICATION_PERMISSION) return
+        val reminder = reminderAwaitingPermission
+        reminderAwaitingPermission = null
+        if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED && reminder != null) {
+            scheduleReminder(reminder)
+        } else {
+            status.text = "Permission de notification refusée : le rappel n'a pas été programmé."
+        }
+    }
+
+    private fun showAppPicker(query: String? = null) {
+        val allApps = PhoneSkills.launchableApps(this)
+        val matchingApps = if (query.isNullOrBlank()) {
+            allApps
+        } else {
+            allApps.filter { it.label.contains(query, ignoreCase = true) }
+        }
+        if (matchingApps.isEmpty()) {
+            status.text = if (query.isNullOrBlank()) {
+                "Aucune application lançable n'a été trouvée."
+            } else {
+                "Aucune application ne correspond à « $query »."
+            }
+            return
+        }
+        val options = matchingApps.take(MAX_APP_CHOICES)
+        AlertDialog.Builder(this)
+            .setTitle("Choisir une application")
+            .setItems(options.map { it.label }.toTypedArray()) { _, which ->
+                val selected = options[which]
+                confirmPhoneAction(PhoneSkillAction.OpenApp(selected.label, selected.packageName, selected.label))
+            }
+            .setNegativeButton("Annuler", null)
+            .show()
+    }
+
+    private fun showWebSearchDialog() {
+        val input = textInput("Que veux-tu chercher ?")
+        AlertDialog.Builder(this)
+            .setTitle("Recherche Web")
+            .setView(input)
+            .setNegativeButton("Annuler", null)
+            .setPositiveButton("Continuer") { _, _ ->
+                val query = input.text.toString().trim()
+                if (query.isNotEmpty()) confirmPhoneAction(PhoneSkillAction.WebSearch(query))
+            }
+            .show()
+    }
+
+    private fun showDialDialog() {
+        val input = textInput("Numéro de téléphone").apply {
+            inputType = InputType.TYPE_CLASS_PHONE
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Ouvrir le composeur")
+            .setView(input)
+            .setNegativeButton("Annuler", null)
+            .setPositiveButton("Continuer") { _, _ ->
+                val phone = input.text.toString().trim()
+                if (isValidPhone(phone)) confirmPhoneAction(PhoneSkillAction.Dial(phone))
+                else status.text = "Entre un numéro de téléphone valide."
+            }
+            .show()
+    }
+
+    private fun showSmsDialog() {
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+        }
+        val phoneInput = textInput("Numéro du destinataire").apply {
+            inputType = InputType.TYPE_CLASS_PHONE
+        }
+        val messageInput = textInput("Message à préparer").apply {
+            setSingleLine(false)
+            minLines = 3
+            gravity = Gravity.TOP or Gravity.START
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        }
+        form.addView(phoneInput)
+        form.addView(messageInput)
+        AlertDialog.Builder(this)
+            .setTitle("Préparer un SMS")
+            .setView(form)
+            .setNegativeButton("Annuler", null)
+            .setPositiveButton("Vérifier") { _, _ ->
+                val phone = phoneInput.text.toString().trim()
+                val message = messageInput.text.toString().trim()
+                if (isValidPhone(phone) && message.isNotEmpty()) {
+                    confirmPhoneAction(PhoneSkillAction.ComposeSms(phone, message))
+                } else {
+                    status.text = "Entre un numéro valide et un message."
+                }
+            }
+            .show()
+    }
+
+    private fun showReminderDialog() {
+        val input = textInput("Ex. : Appeler le dentiste")
+        AlertDialog.Builder(this)
+            .setTitle("Nouveau rappel")
+            .setView(input)
+            .setNegativeButton("Annuler", null)
+            .setPositiveButton("Choisir l'heure") { _, _ ->
+                val title = input.text.toString().trim()
+                if (title.isNotEmpty()) chooseReminderTime(title)
+                else status.text = "Donne un titre au rappel."
+            }
+            .show()
+    }
+
+    private fun chooseReminderTime(title: String) {
+        val now = Calendar.getInstance()
+        DatePickerDialog(
+            this,
+            { _, year, month, day ->
+                TimePickerDialog(
+                    this,
+                    { _, hour, minute ->
+                        val trigger = Calendar.getInstance().apply {
+                            set(year, month, day, hour, minute, 0)
+                            set(Calendar.MILLISECOND, 0)
+                        }.timeInMillis
+                        if (trigger <= System.currentTimeMillis()) {
+                            status.text = "Choisis une heure située dans le futur."
+                        } else {
+                            confirmPhoneAction(PhoneSkillAction.Reminder(title, trigger))
+                        }
+                    },
+                    now.get(Calendar.HOUR_OF_DAY),
+                    now.get(Calendar.MINUTE),
+                    DateFormat.is24HourFormat(this)
+                ).show()
+            },
+            now.get(Calendar.YEAR),
+            now.get(Calendar.MONTH),
+            now.get(Calendar.DAY_OF_MONTH)
+        ).apply {
+            datePicker.minDate = now.timeInMillis
+        }.show()
+    }
+
+    private fun showReminders() {
+        val reminders = try {
+            ReminderScheduler.all(this)
+        } catch (error: Exception) {
+            status.text = error.message ?: "Impossible de charger les rappels."
+            return
+        }
+        if (reminders.isEmpty()) {
+            status.text = "Aucun rappel programmé."
+            return
+        }
+        val options = reminders.map {
+            "${it.title} — ${java.text.DateFormat.getDateTimeInstance().format(Date(it.triggerAtMillis))}"
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Rappels programmés")
+            .setItems(options) { _, which ->
+                val reminder = reminders[which]
+                AlertDialog.Builder(this)
+                    .setTitle("Supprimer ce rappel ?")
+                    .setMessage(options[which])
+                    .setNegativeButton("Garder", null)
+                    .setPositiveButton("Supprimer") { _, _ ->
+                        try {
+                            ReminderScheduler.cancel(this, reminder.id)
+                            status.text = "Rappel supprimé."
+                        } catch (error: Exception) {
+                            status.text = error.message ?: "Impossible de supprimer le rappel."
+                        }
+                    }
+                    .show()
+            }
+            .setNegativeButton("Fermer", null)
+            .show()
+    }
+
+    private fun confirmPhoneAction(action: PhoneSkillAction) {
+        if (action is PhoneSkillAction.OpenApp && action.packageName == null) {
+            showAppPicker(action.query)
+            return
+        }
+        val title: String
+        val message: String
+        val positive: String
+        when (action) {
+            is PhoneSkillAction.OpenApp -> {
+                title = "Ouvrir une application ?"
+                message = action.label ?: action.query
+                positive = "Ouvrir"
+            }
+            is PhoneSkillAction.WebSearch -> {
+                title = "Lancer une recherche Web ?"
+                message = action.query
+                positive = "Rechercher"
+            }
+            is PhoneSkillAction.Dial -> {
+                title = "Ouvrir le composeur ?"
+                message = "Le numéro ${action.phone} sera placé dans le composeur. Aucun appel ne sera lancé."
+                positive = "Ouvrir le composeur"
+            }
+            is PhoneSkillAction.ComposeSms -> {
+                title = "Préparer un SMS ?"
+                message = "Destinataire : ${action.phone}\n\n${action.message}\n\nLe SMS ne sera pas envoyé sans ton action dans l'application de messagerie."
+                positive = "Ouvrir le brouillon"
+            }
+            is PhoneSkillAction.Reminder -> {
+                title = "Programmer ce rappel ?"
+                message = "${action.title}\n${java.text.DateFormat.getDateTimeInstance().format(Date(action.triggerAtMillis))}"
+                positive = "Programmer"
+            }
+        }
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setMessage(message)
+            .setNegativeButton("Annuler", null)
+            .setPositiveButton(positive) { _, _ -> executePhoneAction(action) }
+            .show()
+    }
+
+    private fun executePhoneAction(action: PhoneSkillAction) {
+        try {
+            when (action) {
+                is PhoneSkillAction.OpenApp -> {
+                    val packageName = action.packageName ?: return showAppPicker(action.query)
+                    if (PhoneSkills.openApp(this, packageName)) status.text = "Application ouverte."
+                    else status.text = "Cette application n'est plus disponible."
+                }
+                is PhoneSkillAction.WebSearch -> {
+                    PhoneSkills.searchWeb(this, action.query)
+                    status.text = "Recherche ouverte dans le navigateur."
+                }
+                is PhoneSkillAction.Dial -> {
+                    PhoneSkills.openDialer(this, action.phone)
+                    status.text = "Composeur ouvert; aucun appel n'a été passé."
+                }
+                is PhoneSkillAction.ComposeSms -> {
+                    PhoneSkills.composeSms(this, action.phone, action.message)
+                    status.text = "Brouillon ouvert; le SMS n'a pas été envoyé."
+                }
+                is PhoneSkillAction.Reminder -> requestReminderPermissionOrSchedule(action)
+            }
+        } catch (error: Exception) {
+            status.text = error.message ?: "Cette compétence n'a pas pu être exécutée."
+        }
+    }
+
+    private fun requestReminderPermissionOrSchedule(reminder: PhoneSkillAction.Reminder) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            reminderAwaitingPermission = reminder
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATION_PERMISSION)
+            return
+        }
+        scheduleReminder(reminder)
+    }
+
+    private fun scheduleReminder(reminder: PhoneSkillAction.Reminder) {
+        try {
+            ReminderScheduler.schedule(this, reminder.title, reminder.triggerAtMillis)
+            status.text = "Rappel programmé. Android peut retarder légèrement les notifications pour économiser la batterie."
+        } catch (error: Exception) {
+            status.text = error.message ?: "Impossible de programmer le rappel."
+        }
+    }
+
+    private fun isValidPhone(phone: String): Boolean =
+        phone.matches(Regex("[+0-9() .-]{4,32}")) && phone.any { it.isDigit() }
 
     private fun appendTranscript(speaker: String, message: String) {
         transcript.append("\n\n$speaker : $message")

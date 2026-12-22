@@ -71,7 +71,7 @@ object PhoneSkillParser {
 
     private fun JSONObject.requiredPhone(): String =
         requiredText("phone", 32).also {
-            require(it.matches(Regex("[+0-9() .-]{4,32}")) && it.any(Char::isDigit)) {
+            require(it.matches(Regex("[+0-9() .-]{4,32}")) && it.any { character -> character.isDigit() }) {
                 "Le numéro de téléphone proposé n'est pas valide."
             }
         }
