@@ -12,7 +12,7 @@ The repository currently does not include the French Vosk model archive, and spe
 
 ## Download
 
-Download the latest installable test build from [GitHub Releases](https://github.com/j70313385-boop/Grand-sage/releases/latest). On Android, open the downloaded APK and approve installation for the browser or file manager if Android asks. These debug builds are for testing, not Play Store distribution.
+Download an installable test build from [GitHub Releases](https://github.com/j70313385-boop/Grand-sage/releases). On Android, open the downloaded APK and approve installation for the browser or file manager if Android asks. These debug builds are for testing, not Play Store distribution.
 
 ## Configure an AI provider
 
