@@ -114,9 +114,9 @@ class MainActivity : Activity() {
         content.addView(label("Commandes locales sans IA : « ouvre YouTube », « rappelle-moi de marcher dans 20 minutes », « retour », « accueil », « appuie sur Continuer ». Les actions demandent confirmation.", 14f))
         content.addView(button("Activer le contrôle d’écran") {
             PhoneSkills.openAccessibilitySettings(this)
-            status.text = "Dans Accessibilité, active « Grand Sage — contrôle sur commande ». Tu peux le désactiver à tout moment."
+            status.text = "Dans Accessibilité, active « Grand Sage — contrôle sur commande » et configure le bouton/raccourci Accessibilité pour ouvrir ses commandes par-dessus les autres apps."
         })
-        content.addView(label("Grand Sage n’inspecte le texte visible que lorsqu’un tap précis est demandé; il ne lit ni ne saisit les mots de passe et ne conserve pas le contenu des écrans.", 13f))
+        content.addView(label("Depuis une autre app, ouvre le raccourci Accessibilité, saisis un ordre précis et confirme. Grand Sage ne lit ni ne saisit les mots de passe et ne conserve pas le contenu des écrans.", 13f))
         content.addView(button("Ouvrir une application") { showAppPicker() })
         content.addView(button("Chercher sur le Web") { showWebSearchDialog() })
         content.addView(button("Préparer un SMS") { showSmsDialog() })
@@ -500,12 +500,16 @@ class MainActivity : Activity() {
                 positive = "Toucher"
             }
         }
-        AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(this)
             .setTitle(title)
             .setMessage(message)
             .setNegativeButton("Annuler", null)
-            .setPositiveButton(positive) { _, _ -> executePhoneAction(action) }
+            .setPositiveButton(positive, null)
             .show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setOnClickListener {
+            dialog.dismiss()
+            window.decorView.postDelayed({ executePhoneAction(action) }, ACCESSIBILITY_ACTION_DELAY_MS)
+        }
     }
 
     private fun executePhoneAction(action: PhoneSkillAction) {
@@ -617,5 +621,6 @@ class MainActivity : Activity() {
         const val MAX_CONTEXT_MESSAGES = 40
         const val MAX_APP_CHOICES = 100
         const val REQUEST_NOTIFICATION_PERMISSION = 201
+        const val ACCESSIBILITY_ACTION_DELAY_MS = 350L
     }
 }

@@ -150,17 +150,23 @@ object PhoneSkills {
             .appendPath("search")
             .appendQueryParameter("q", query)
             .build()
-        context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+        context.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     fun openDialer(context: Context, phone: String) {
-        context.startActivity(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", phone, null)))
+        context.startActivity(
+            Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", phone, null))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
     }
 
     fun composeSms(context: Context, phone: String, message: String) {
         val intent = Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", phone, null))
             .putExtra("sms_body", message)
-        context.startActivity(Intent.createChooser(intent, "Choisir l'application de messagerie"))
+        context.startActivity(
+            Intent.createChooser(intent, "Choisir l'application de messagerie")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
     }
 
     fun openAccessibilitySettings(context: Context) {
