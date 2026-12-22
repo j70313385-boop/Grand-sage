@@ -12,7 +12,6 @@ import org.vosk.Model
 import org.vosk.Recognizer
 import java.io.File
 import java.io.InputStream
-import java.io.OutputStream
 import java.util.zip.ZipInputStream
 
 /**
@@ -144,13 +143,16 @@ object VoskManager {
             val json = org.json.JSONObject(jsonStr)
             val text = if (json.has("result")) {
                 val arr = json.getJSONArray("result")
-                (0 until arr.length()).joinToString(" ") { arr.getJSONObject(it).getString("conf") }
+                (0 until arr.length()).mapNotNull { index ->
+                    arr.optJSONObject(index)?.optString("word")?.takeIf { it.isNotBlank() }
+                }.joinToString(" ")
             } else if (json.has("text")) {
                 json.getString("text")
             } else {
                 return
             }
 
+            if (text.isBlank()) return
             Handler(Looper.getMainLooper()).post {
                 listener?.invoke(text)
             }
