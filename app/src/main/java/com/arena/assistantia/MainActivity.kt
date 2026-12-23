@@ -715,8 +715,13 @@ class MainActivity : Activity() {
             callAwaitingPermission = null
             if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED && action != null) {
                 try {
-                    PhoneSkills.call(this, action.phone)
-                    status.text = "Appel lancé vers ${action.name}."
+                    val phone = action.phone
+                    if (phone == null) {
+                        status.text = "Numéro du contact introuvable : aucun appel n’a été lancé."
+                    } else {
+                        PhoneSkills.call(this, phone)
+                        status.text = "Appel lancé vers ${action.name}."
+                    }
                 } catch (error: Exception) {
                     status.text = error.message ?: "Impossible de lancer l’appel."
                 }

@@ -234,17 +234,17 @@ class PhoneAccessibilityService : AccessibilityService() {
             Toast.makeText(this, "Application non trouvée de façon unique. Ouvre-la depuis Grand Sage.", Toast.LENGTH_LONG).show()
             return
         }
-
-        private fun openMainActivity(command: String) {
-            startActivity(
-                Intent(this, MainActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                    .putExtra(VoiceWakeService.EXTRA_VOICE_COMMAND, command)
-            )
-        }
         if (!PhoneSkills.openApp(this, candidates.single().packageName)) {
             Toast.makeText(this, "Application indisponible.", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    private fun openMainActivity(command: String) {
+        startActivity(
+            Intent(this, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                .putExtra(VoiceWakeService.EXTRA_VOICE_COMMAND, command)
+        )
     }
 
     private fun removeCommandOverlay() {
