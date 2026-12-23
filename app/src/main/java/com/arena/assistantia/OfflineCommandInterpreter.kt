@@ -9,13 +9,17 @@ import java.util.concurrent.TimeUnit
 
 object OfflineCommandInterpreter {
     fun localResponse(command: String): String? {
-        return when (normalize(command)) {
+        val normalized = normalize(command)
+        if (Regex("^telecharge\\s+(?:le film|un film|l anime|un anime)\\b").containsMatchIn(normalized)) {
+            return "Je ne télécharge pas de films ou d’animes protégés. Je peux rechercher un fichier déjà présent sur ton téléphone avec « cherche [titre] dans mon téléphone », ou ouvrir une application de streaming pour que tu choisisses toi-même."
+        }
+        return when (normalized) {
             "quelle heure est il", "quelle heure", "donne moi l heure", "il est quelle heure" ->
                 "Il est ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date())}."
             "quelle date sommes nous", "quelle est la date", "on est quel jour", "quel jour sommes nous" ->
                 "Nous sommes le ${DateFormat.getDateInstance(DateFormat.FULL).format(Date())}."
             "aide", "aide hors ligne", "commandes hors ligne", "que peux tu faire hors connexion" ->
-                "Sans IA ni connexion, tu peux demander : « ouvre YouTube », « rappelle-moi de marcher dans 20 minutes », « quelle heure est-il ? », « quelle est la date ? », « retour », « accueil », « ouvre les notifications », « appelle 0612345678 » ou « prépare un SMS à 0612345678 : je serai en retard ». Les actions demandent confirmation; appels et SMS ne sont jamais lancés/envoyés automatiquement."
+                "Sans IA ni connexion, tu peux demander : « ouvre YouTube », « appelle maman », « écris à Alex pour lui dire que j'arrive », « cherche la chanson Imagine dans mon téléphone », « télécharge l'application Spotify », « rappelle-moi de marcher dans 20 minutes », « quelle heure est-il ? », « quelle est la date ? », « retour » ou « accueil ». Les appels demandent confirmation et les SMS s'ouvrent en brouillon non envoyé."
             else -> null
         }
     }
@@ -34,6 +38,32 @@ object OfflineCommandInterpreter {
             "ouvre les parametres rapides", "ouvre le panneau rapide", "affiche les parametres rapides" ->
                 return PhoneSkillAction.Navigate(NavigationAction.QUICK_SETTINGS)
         }
+
+        Regex("^(?:appelle|telephone a|telephones a|passe un appel a)\\s+(.+)$")
+            .find(normalized)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotBlank() }?.let {
+                if (!it.matches(Regex("[+0-9() .-]{4,32}"))) return PhoneSkillAction.CallContact(it)
+            }
+
+        Regex("^(?:ecris|envoie un message a|envoie un sms a)\\s+(.+?)\\s+(?:pour lui dire que|pour dire|:|,\\s*en lui disant)\\s*(.{1,4000})$")
+            .find(normalized)?.let { match ->
+                val recipient = match.groupValues[1].trim()
+                val message = match.groupValues[2].trim()
+                if (recipient.isNotEmpty() && message.isNotEmpty()) {
+                    return PhoneSkillAction.ComposeSmsContact(recipient, message)
+                }
+            }
+
+        val localMedia = Regex(
+            "^(?:cherche|recherche|trouve|mets|joue|lis)\\s+(?:(?:le morceau|la chanson|le son|la musique|le film|l anime|un anime|une chanson|un film|le song)\\s+)?(.+?)\\s+(?:dans|sur)\\s+(?:mon|ma)\\s+telephone$"
+        ).find(normalized)
+        localMedia?.groupValues?.get(1)?.trim()?.takeIf { it.isNotBlank() }?.let {
+            return PhoneSkillAction.PlayLocalMedia(it)
+        }
+
+        Regex("^telecharge\\s+(?:l application|l appli|l app)\\s+(.+)$")
+            .find(normalized)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotBlank() }?.let {
+                return PhoneSkillAction.SearchPlayStore(it)
+            }
 
         val openApp = Regex("^(?:ouvre|lance|demarre|ouvrir|lancer)\\s+(?:l'application\\s+)?(.+)$")
             .find(normalized)

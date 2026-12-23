@@ -51,6 +51,9 @@ class MainActivity : Activity() {
     private var ready = false
     private var legacyInterfaceVisible = false
     private var reminderAwaitingPermission: PhoneSkillAction.Reminder? = null
+    private var contactActionAwaitingPermission: PhoneSkillAction? = null
+    private var callAwaitingPermission: PhoneSkillAction.CallContact? = null
+    private var mediaQueryAwaitingPermission: String? = null
     private var textToSpeech: TextToSpeech? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -335,6 +338,10 @@ class MainActivity : Activity() {
             .setItems(arrayOf(
                 "Ouvrir une application",
                 "Chercher sur le Web",
+                "Appeler un contact",
+                "Écrire à un contact",
+                "Chercher un média dans le téléphone",
+                "Trouver une application sur Google Play",
                 "Préparer un SMS",
                 "Ouvrir le composeur",
                 "Créer un rappel"
@@ -342,12 +349,119 @@ class MainActivity : Activity() {
                 when (selected) {
                     0 -> showAppPicker()
                     1 -> showWebSearchDialog()
-                    2 -> showSmsDialog()
-                    3 -> showDialDialog()
-                    4 -> showReminderDialog()
+                    2 -> promptInput.setText("appelle ")
+                    3 -> promptInput.setText("écris à ")
+                    4 -> promptInput.setText("cherche ")
+                    5 -> promptInput.setText("télécharge l'application ")
+                    6 -> showSmsDialog()
+                    7 -> showDialDialog()
+                    8 -> showReminderDialog()
+                }
+                if (selected in 2..5) {
+                    promptInput.requestFocus()
+                    promptInput.setSelection(promptInput.text.length)
                 }
             }
             .setNegativeButton("Fermer", null)
+            .show()
+    }
+
+    private fun handlePhoneAction(action: PhoneSkillAction) {
+        when (action) {
+            is PhoneSkillAction.CallContact,
+            is PhoneSkillAction.ComposeSmsContact -> resolveContactAction(action)
+            is PhoneSkillAction.PlayLocalMedia -> requestMediaAccess(action.query)
+            else -> confirmPhoneAction(action)
+        }
+    }
+
+    private fun resolveContactAction(action: PhoneSkillAction) {
+        if (checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+            contactActionAwaitingPermission = action
+            requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), REQUEST_CONTACTS_PERMISSION)
+            return
+        }
+        val query = when (action) {
+            is PhoneSkillAction.CallContact -> action.name
+            is PhoneSkillAction.ComposeSmsContact -> action.name
+            else -> return
+        }
+        val contacts = try {
+            PhoneSkills.findContacts(this, query)
+        } catch (error: Exception) {
+            status.text = error.message ?: "Impossible de chercher ce contact."
+            return
+        }
+        if (contacts.isEmpty()) {
+            status.text = "Aucun contact avec numéro ne correspond à « $query »."
+            return
+        }
+        val chooseContact: (Int) -> Unit = { index ->
+            val contact = contacts[index]
+            when (action) {
+                is PhoneSkillAction.CallContact -> confirmPhoneAction(
+                    PhoneSkillAction.CallContact(contact.name, contact.phone)
+                )
+                is PhoneSkillAction.ComposeSmsContact -> confirmPhoneAction(
+                    PhoneSkillAction.ComposeSms(contact.phone, action.message)
+                )
+                else -> Unit
+            }
+        }
+        if (contacts.size == 1) {
+            chooseContact(0)
+        } else {
+            AlertDialog.Builder(this)
+                .setTitle("Choisir le contact")
+                .setItems(contacts.map { "${it.name} — ${it.phone}" }.toTypedArray()) { _, which ->
+                    chooseContact(which)
+                }
+                .setNegativeButton("Annuler", null)
+                .show()
+        }
+    }
+
+    private fun requestMediaAccess(query: String) {
+        val permissions = when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> arrayOf(
+                Manifest.permission.READ_MEDIA_AUDIO,
+                Manifest.permission.READ_MEDIA_VIDEO
+            )
+            else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+        val missing = permissions.filter {
+            checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isNotEmpty()) {
+            mediaQueryAwaitingPermission = query
+            requestPermissions(missing.toTypedArray(), REQUEST_MEDIA_PERMISSION)
+            return
+        }
+        showLocalMediaResults(query)
+    }
+
+    private fun showLocalMediaResults(query: String) {
+        val matches = try {
+            PhoneSkills.playLocalMedia(this, query)
+        } catch (error: Exception) {
+            status.text = error.message ?: "Impossible de chercher les médias locaux."
+            return
+        }
+        if (matches.isEmpty()) {
+            status.text = "Aucun fichier audio ou vidéo correspondant à « $query » n’a été trouvé."
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Choisir un fichier à lire")
+            .setItems(matches.map { it.title }.toTypedArray()) { _, which ->
+                try {
+                    PhoneSkills.playMedia(this, matches[which])
+                    status.text = "Lecture ouverte : ${matches[which].title}."
+                } catch (error: Exception) {
+                    status.text = error.message ?: "Aucune application ne peut lire ce fichier."
+                }
+            }
+            .setNegativeButton("Annuler", null)
             .show()
     }
 
@@ -523,7 +637,7 @@ class MainActivity : Activity() {
         if (localAction != null) {
             appendTranscript("Toi", prompt)
             status.text = "Commande locale : aucune IA ni connexion n’est utilisée."
-            confirmPhoneAction(localAction)
+            handlePhoneAction(localAction)
             return
         }
         if (legacyInterfaceVisible && !saveSettings(showStatus = false)) return
@@ -557,7 +671,7 @@ class MainActivity : Activity() {
                     appendTranscript("Grand Sage", parsed.text)
                     status.text = "Réponse reçue de ${requestProvider.title}."
                     sendButton.isEnabled = true
-                    parsed.action?.let(::confirmPhoneAction)
+                    parsed.action?.let(::handlePhoneAction)
                 }
             } catch (error: Exception) {
                 runOnUiThread {
@@ -583,6 +697,41 @@ class MainActivity : Activity() {
                 val settings = voiceSettingsStore.load().copy(wakeEnabled = false)
                 voiceSettingsStore.save(settings)
                 status.text = "Permission microphone refusée : le réveil vocal reste désactivé."
+            }
+            return
+        }
+        if (requestCode == REQUEST_CONTACTS_PERMISSION) {
+            val action = contactActionAwaitingPermission
+            contactActionAwaitingPermission = null
+            if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED && action != null) {
+                resolveContactAction(action)
+            } else {
+                status.text = "Accès aux contacts refusé : aucun appel ni message n’a été préparé."
+            }
+            return
+        }
+        if (requestCode == REQUEST_CALL_PERMISSION) {
+            val action = callAwaitingPermission
+            callAwaitingPermission = null
+            if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED && action != null) {
+                try {
+                    PhoneSkills.call(this, action.phone)
+                    status.text = "Appel lancé vers ${action.name}."
+                } catch (error: Exception) {
+                    status.text = error.message ?: "Impossible de lancer l’appel."
+                }
+            } else {
+                status.text = "Permission d’appel refusée : aucun appel n’a été lancé."
+            }
+            return
+        }
+        if (requestCode == REQUEST_MEDIA_PERMISSION) {
+            val query = mediaQueryAwaitingPermission
+            mediaQueryAwaitingPermission = null
+            if (grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED } && query != null) {
+                showLocalMediaResults(query)
+            } else {
+                status.text = "Accès aux médias refusé : Grand Sage ne peut pas chercher dans tes fichiers."
             }
             return
         }
@@ -788,6 +937,20 @@ class MainActivity : Activity() {
                 message = "Le numéro ${action.phone} sera placé dans le composeur. Aucun appel ne sera lancé."
                 positive = "Ouvrir le composeur"
             }
+            is PhoneSkillAction.CallContact -> {
+                title = "Lancer un appel ?"
+                message = if (action.phone == null) {
+                    "Le contact ${action.name} sera recherché dans tes contacts."
+                } else {
+                    "Grand Sage va appeler ${action.name} au ${action.phone} après confirmation."
+                }
+                positive = "Appeler"
+            }
+            is PhoneSkillAction.ComposeSmsContact -> {
+                title = "Préparer un SMS ?"
+                message = "Destinataire : ${action.name}\n\n${action.message}\n\nLe SMS restera un brouillon à vérifier et envoyer toi-même."
+                positive = "Continuer"
+            }
             is PhoneSkillAction.ComposeSms -> {
                 title = "Préparer un SMS ?"
                 message = "Destinataire : ${action.phone}\n\n${action.message}\n\nLe SMS ne sera pas envoyé sans ton action dans l'application de messagerie."
@@ -812,6 +975,16 @@ class MainActivity : Activity() {
                 title = "Toucher cet élément visible ?"
                 message = "Grand Sage cherchera exactement « ${action.text} » dans l’écran actuel. Il ignorera les champs de saisie et ne conserve pas le texte de l’écran."
                 positive = "Toucher"
+            }
+            is PhoneSkillAction.PlayLocalMedia -> {
+                title = "Chercher un média local"
+                message = action.query
+                positive = "Chercher"
+            }
+            is PhoneSkillAction.SearchPlayStore -> {
+                title = "Rechercher l’application"
+                message = "Ouvrir Google Play pour rechercher « ${action.query} ». L’installation demandera ton accord dans Google Play."
+                positive = "Ouvrir Google Play"
             }
         }
         val dialog = AlertDialog.Builder(this)
@@ -842,9 +1015,27 @@ class MainActivity : Activity() {
                     PhoneSkills.openDialer(this, action.phone)
                     status.text = "Composeur ouvert; aucun appel n'a été passé."
                 }
+                is PhoneSkillAction.CallContact -> {
+                    val phone = action.phone
+                    if (phone == null) {
+                        resolveContactAction(action)
+                    } else if (checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
+                        callAwaitingPermission = action
+                        requestPermissions(arrayOf(Manifest.permission.CALL_PHONE), REQUEST_CALL_PERMISSION)
+                    } else {
+                        PhoneSkills.call(this, phone)
+                        status.text = "Appel lancé vers ${action.name}."
+                    }
+                }
+                is PhoneSkillAction.ComposeSmsContact -> resolveContactAction(action)
                 is PhoneSkillAction.ComposeSms -> {
                     PhoneSkills.composeSms(this, action.phone, action.message)
                     status.text = "Brouillon ouvert; le SMS n'a pas été envoyé."
+                }
+                is PhoneSkillAction.PlayLocalMedia -> requestMediaAccess(action.query)
+                is PhoneSkillAction.SearchPlayStore -> {
+                    PhoneSkills.searchPlayStore(this, action.query)
+                    status.text = "Recherche d’application ouverte dans Google Play. L’installation reste à confirmer."
                 }
                 is PhoneSkillAction.Reminder -> requestReminderPermissionOrSchedule(action)
                 is PhoneSkillAction.Navigate -> {
@@ -951,8 +1142,10 @@ class MainActivity : Activity() {
         const val SYSTEM_PROMPT = """
             Tu es Grand Sage, un assistant IA francophone clair, fiable et bienveillant.
             Réponds aux demandes de l'utilisateur et n'exécute aucune action téléphone non demandée. Si une demande explicite correspond à une action disponible, ajoute à la fin un seul bloc [[PHONE_ACTION]]JSON[[/PHONE_ACTION]].
-            Types autorisés: open_app avec query; web_search avec query; dial avec phone; compose_sms avec phone et message; reminder avec title et at au format ISO-8601 avec fuseau; navigate avec action BACK, HOME, NOTIFICATIONS ou QUICK_SETTINGS; tap_visible_text avec text exactement demandé par l'utilisateur.
+            Types autorisés: open_app avec query; web_search avec query; dial avec phone; call_contact avec name; compose_sms avec phone et message; compose_sms_contact avec name et message; play_local_media avec query; search_play_store avec query; reminder avec title et at au format ISO-8601 avec fuseau; navigate avec action BACK, HOME, NOTIFICATIONS ou QUICK_SETTINGS; tap_visible_text avec text exactement demandé par l'utilisateur.
             N'utilise dial que pour ouvrir le composeur, jamais pour appeler directement. compose_sms ouvre un brouillon, jamais un envoi direct.
+            call_contact peut lancer un appel réel, mais seulement après confirmation explicite de l'utilisateur et permission Android. compose_sms_contact cherche le contact puis ouvre un brouillon non envoyé. play_local_media ne recherche que les fichiers présents sur l'appareil. search_play_store ouvre les résultats Google Play; n'installe jamais une application automatiquement.
+            Ne propose pas de téléchargement de films ou d'animes protégés; propose plutôt la lecture d'un fichier local ou l'ouverture d'un service de streaming légal.
             Les rappels doivent être dans le futur et respecter la date et l'heure explicitement demandées. N'invente jamais un destinataire, un numéro, une heure ou un texte de SMS.
             navigate et tap_visible_text requièrent le service Accessibilité Android activé manuellement et le tap doit correspondre exactement à un libellé visible non éditable. Ne clique jamais sur un bouton d'envoi, achat, paiement, suppression, autorisation ou confirmation de sécurité.
             N'ajoute aucun bloc d'action si la demande est ambiguë ou ne correspond pas à ces types. Une confirmation humaine sera demandée avant chaque action.
@@ -961,6 +1154,9 @@ class MainActivity : Activity() {
         const val MAX_APP_CHOICES = 100
         const val REQUEST_NOTIFICATION_PERMISSION = 201
         const val REQUEST_VOICE_WAKE_PERMISSION = 202
+        const val REQUEST_CONTACTS_PERMISSION = 203
+        const val REQUEST_CALL_PERMISSION = 204
+        const val REQUEST_MEDIA_PERMISSION = 205
         const val ACCESSIBILITY_ACTION_DELAY_MS = 350L
     }
 }

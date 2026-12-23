@@ -152,9 +152,13 @@ class PhoneAccessibilityService : AccessibilityService() {
             is PhoneSkillAction.TapVisibleText -> "Toucher exactement « ${action.text} » dans l’écran actuel ?"
             is PhoneSkillAction.OpenApp -> "Ouvrir l’application « ${action.query} » ?"
             is PhoneSkillAction.Dial -> "Ouvrir le composeur pour ${action.phone} ? Aucun appel ne sera passé."
+            is PhoneSkillAction.CallContact -> "Ouvrir Grand Sage pour appeler ${action.name} après confirmation ?"
+            is PhoneSkillAction.ComposeSmsContact -> "Ouvrir Grand Sage pour préparer un message à ${action.name} ?"
             is PhoneSkillAction.ComposeSms -> "Ouvrir un brouillon SMS pour ${action.phone} ? Le message ne sera pas envoyé."
             is PhoneSkillAction.Reminder -> "Programmer le rappel « ${action.title} » ?"
             is PhoneSkillAction.WebSearch -> "Ouvrir la recherche « ${action.query} » ? Une connexion peut être nécessaire."
+            is PhoneSkillAction.PlayLocalMedia -> "Ouvrir Grand Sage pour chercher « ${action.query} » dans les médias locaux ?"
+            is PhoneSkillAction.SearchPlayStore -> "Ouvrir Google Play pour rechercher l’application « ${action.query} » ?"
         }
         status.text = description
         val panel = commandOverlay as? LinearLayout ?: return
@@ -197,6 +201,13 @@ class PhoneAccessibilityService : AccessibilityService() {
                     is PhoneSkillAction.OpenApp -> openAppByQuery(action.query)
                     is PhoneSkillAction.Dial -> PhoneSkills.openDialer(this, action.phone)
                     is PhoneSkillAction.ComposeSms -> PhoneSkills.composeSms(this, action.phone, action.message)
+                    is PhoneSkillAction.CallContact -> openMainActivity("appelle ${action.name}")
+                    is PhoneSkillAction.ComposeSmsContact ->
+                        openMainActivity("écris à ${action.name} pour lui dire que ${action.message}")
+                    is PhoneSkillAction.PlayLocalMedia ->
+                        openMainActivity("cherche ${action.query} dans mon téléphone")
+                    is PhoneSkillAction.SearchPlayStore ->
+                        openMainActivity("télécharge l'application ${action.query}")
                     is PhoneSkillAction.WebSearch -> PhoneSkills.searchWeb(this, action.query)
                     is PhoneSkillAction.Reminder -> {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -222,6 +233,14 @@ class PhoneAccessibilityService : AccessibilityService() {
         if (candidates.size != 1) {
             Toast.makeText(this, "Application non trouvée de façon unique. Ouvre-la depuis Grand Sage.", Toast.LENGTH_LONG).show()
             return
+        }
+
+        private fun openMainActivity(command: String) {
+            startActivity(
+                Intent(this, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    .putExtra(VoiceWakeService.EXTRA_VOICE_COMMAND, command)
+            )
         }
         if (!PhoneSkills.openApp(this, candidates.single().packageName)) {
             Toast.makeText(this, "Application indisponible.", Toast.LENGTH_SHORT).show()
