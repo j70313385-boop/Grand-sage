@@ -8,6 +8,7 @@ import android.app.TimePickerDialog
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.speech.tts.TextToSpeech
 import android.text.format.DateFormat
 import android.text.InputType
 import android.view.Gravity
@@ -36,6 +37,7 @@ class MainActivity : Activity() {
     private val conversation = mutableListOf(ChatMessage("system", SYSTEM_PROMPT))
     private lateinit var settingsStore: ApiSettingsStore
     private lateinit var keyVault: ApiKeyVault
+    private lateinit var voiceSettingsStore: VoiceSettingsStore
     private lateinit var providerSpinner: Spinner
     private lateinit var baseUrlInput: EditText
     private lateinit var modelInput: EditText
@@ -49,11 +51,16 @@ class MainActivity : Activity() {
     private var ready = false
     private var legacyInterfaceVisible = false
     private var reminderAwaitingPermission: PhoneSkillAction.Reminder? = null
+    private var textToSpeech: TextToSpeech? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         settingsStore = ApiSettingsStore(this)
         keyVault = ApiKeyVault(this)
+        voiceSettingsStore = VoiceSettingsStore(this)
+        textToSpeech = TextToSpeech(this) { status ->
+            if (status == TextToSpeech.SUCCESS) textToSpeech?.language = java.util.Locale.FRENCH
+        }
         LearningEngine.init(this)
         ProfileManager.init(this)
         ObjectMemory.init(this)
@@ -61,10 +68,16 @@ class MainActivity : Activity() {
         buildScreen()
         providerSpinner.setSelection(ApiProvider.entries.indexOf(activeProvider), false)
         ready = true
+        intent.getStringExtra(VoiceWakeService.EXTRA_VOICE_COMMAND)?.trim()?.takeIf { it.isNotEmpty() }?.let { command ->
+            promptInput.setText(command)
+            promptInput.post { sendMessage() }
+        }
     }
 
     override fun onDestroy() {
         worker.shutdownNow()
+        textToSpeech?.shutdown()
+        textToSpeech = null
         super.onDestroy()
     }
 
@@ -103,7 +116,7 @@ class MainActivity : Activity() {
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            addView(label("Grand Sage", 21f), weightedParams())
+            addView(label(voiceSettingsStore.load().wakeName, 21f), weightedParams())
             addView(providerSpinner, LinearLayout.LayoutParams(dp(150), dp(48)))
             addView(button("⚙") { showSettingsMenu() }.apply {
                 contentDescription = "Réglages"
@@ -163,7 +176,7 @@ class MainActivity : Activity() {
         content.addView(status)
 
         transcript = label(
-            "Grand Sage : Bonjour ! Tu peux discuter avec une IA configurée ou essayer « quelle heure est-il ? » hors connexion.",
+            "${voiceSettingsStore.load().responsePrefix} ${voiceSettingsStore.load().wakeName} : Bonjour ! Tu peux discuter avec une IA configurée ou essayer « quelle heure est-il ? » hors connexion.",
             16f,
             top = 8
         ).apply {
@@ -231,7 +244,8 @@ class MainActivity : Activity() {
             "Fournisseurs IA et interface classique",
             "Compétences téléphone",
             "Gérer mes rappels",
-            "Activer le contrôle d’écran"
+            "Activer le contrôle d’écran",
+            "Réveil vocal et mode arrière-plan"
         )
         AlertDialog.Builder(this)
             .setTitle("Réglages de Grand Sage")
@@ -244,9 +258,74 @@ class MainActivity : Activity() {
                         PhoneSkills.openAccessibilitySettings(this)
                         status.text = "Active le service Grand Sage dans Accessibilité Android et configure son raccourci."
                     }
+                    4 -> showVoiceSettings()
                 }
             }
             .setNegativeButton("Fermer", null)
+            .show()
+    }
+
+    private fun showVoiceSettings() {
+        val current = voiceSettingsStore.load()
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+        }
+        val enabledSwitch = android.widget.Switch(this).apply {
+            text = "Activer le réveil vocal en arrière-plan"
+            isChecked = current.wakeEnabled
+        }
+        val nameInput = textInput("Nom de réveil").apply {
+            setText(current.wakeName)
+        }
+        val prefixInput = textInput("Préfixe des réponses").apply {
+            setText(current.responsePrefix)
+        }
+        val toleranceInput = textInput("Tolérance 0 à 5").apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setText(current.tolerance.toString())
+        }
+        form.addView(enabledSwitch)
+        form.addView(label("Prononciation tolérée :", 13f, top = 8))
+        form.addView(nameInput)
+        form.addView(prefixInput)
+        form.addView(toleranceInput)
+        form.addView(label("Exemple : « Grand sage, ouvre YouTube ». La tolérance compense les variations de prononciation. Le service reste visible dans les notifications Android.", 13f, top = 8))
+
+        AlertDialog.Builder(this)
+            .setTitle("Réveil vocal")
+            .setView(form)
+            .setNegativeButton("Annuler", null)
+            .setPositiveButton("Enregistrer") { _, _ ->
+                val tolerance = toleranceInput.text.toString().trim().toIntOrNull()?.coerceIn(0, 5) ?: 2
+                val settings = VoiceSettings(
+                    wakeName = nameInput.text.toString(),
+                    responsePrefix = prefixInput.text.toString(),
+                    wakeEnabled = enabledSwitch.isChecked,
+                    tolerance = tolerance
+                )
+                try {
+                    voiceSettingsStore.save(settings)
+                    if (settings.wakeEnabled) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                            checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
+                        ) {
+                            requestPermissions(
+                                arrayOf(Manifest.permission.RECORD_AUDIO),
+                                REQUEST_VOICE_WAKE_PERMISSION
+                            )
+                        } else {
+                            VoiceWakeService.start(this)
+                            status.text = "Réveil vocal activé : « ${settings.wakeName} »."
+                        }
+                    } else {
+                        VoiceWakeService.stop(this)
+                        status.text = "Réveil vocal désactivé."
+                    }
+                } catch (error: Exception) {
+                    status.text = error.message ?: "Impossible d'enregistrer les réglages vocaux."
+                }
+            }
             .show()
     }
 
@@ -331,7 +410,8 @@ class MainActivity : Activity() {
         content.addView(button("Créer un rappel") { showReminderDialog() })
         content.addView(button("Gérer mes rappels") { showReminders() })
         content.addView(label("Conversation", 20f, top = 18))
-        transcript = label("Grand Sage : Bonjour ! Configure un fournisseur et pose-moi une question.", 16f, top = 8)
+        val settings = voiceSettingsStore.load()
+        transcript = label("${settings.responsePrefix} ${settings.wakeName} : Bonjour ! Configure un fournisseur et pose-moi une question.", 16f, top = 8)
         content.addView(transcript)
 
         promptInput = textInput("Écris ton message…").apply {
@@ -495,6 +575,17 @@ class MainActivity : Activity() {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_VOICE_WAKE_PERMISSION) {
+            if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+                VoiceWakeService.start(this)
+                status.text = "Réveil vocal activé : « ${voiceSettingsStore.load().wakeName} »."
+            } else {
+                val settings = voiceSettingsStore.load().copy(wakeEnabled = false)
+                voiceSettingsStore.save(settings)
+                status.text = "Permission microphone refusée : le réveil vocal reste désactivé."
+            }
+            return
+        }
         if (requestCode != REQUEST_NOTIFICATION_PERMISSION) return
         val reminder = reminderAwaitingPermission
         reminderAwaitingPermission = null
@@ -804,7 +895,22 @@ class MainActivity : Activity() {
         phone.matches(Regex("[+0-9() .-]{4,32}")) && phone.any { it.isDigit() }
 
     private fun appendTranscript(speaker: String, message: String) {
-        transcript.append("\n\n$speaker : $message")
+        val displayedMessage = if (speaker.startsWith("Grand Sage")) {
+            val settings = voiceSettingsStore.load()
+            val prefixed = if (message.trimStart().startsWith(settings.responsePrefix)) {
+                message
+            } else {
+                "${settings.responsePrefix} $message"
+            }
+            "$speaker : $prefixed"
+        } else {
+            "$speaker : $message"
+        }
+        transcript.append("\n\n$displayedMessage")
+        if (speaker.startsWith("Grand Sage")) {
+            val spoken = displayedMessage.substringAfter(": ").takeIf { it.isNotBlank() } ?: displayedMessage
+            textToSpeech?.speak(spoken, TextToSpeech.QUEUE_ADD, null, "grand_sage_response")
+        }
         if (::transcriptScroll.isInitialized) {
             transcriptScroll.post { transcriptScroll.fullScroll(View.FOCUS_DOWN) }
         }
@@ -854,6 +960,7 @@ class MainActivity : Activity() {
         const val MAX_CONTEXT_MESSAGES = 40
         const val MAX_APP_CHOICES = 100
         const val REQUEST_NOTIFICATION_PERMISSION = 201
+        const val REQUEST_VOICE_WAKE_PERMISSION = 202
         const val ACCESSIBILITY_ACTION_DELAY_MS = 350L
     }
 }

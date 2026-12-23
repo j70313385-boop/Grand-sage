@@ -59,6 +59,8 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         try {
             ReminderScheduler.rescheduleAll(context)
+            val voice = VoiceSettingsStore(context).load()
+            if (voice.wakeEnabled) VoiceWakeService.start(context)
         } catch (error: Exception) {
             Log.e("BootReceiver", "Impossible de restaurer les rappels.", error)
         }
