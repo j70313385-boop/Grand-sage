@@ -278,6 +278,10 @@ class MainActivity : Activity() {
             text = "Activer le réveil vocal en arrière-plan"
             isChecked = current.wakeEnabled
         }
+        val consentCheck = android.widget.CheckBox(this).apply {
+            text = "J’accepte l’écoute du micro quand le réveil est activé"
+            isChecked = current.voiceConsent
+        }
         val nameInput = textInput("Nom de réveil").apply {
             setText(current.wakeName)
         }
@@ -289,6 +293,12 @@ class MainActivity : Activity() {
             setText(current.tolerance.toString())
         }
         form.addView(enabledSwitch)
+        form.addView(consentCheck)
+        form.addView(label(
+            "Le micro reste actif uniquement avec ce service et sa notification visible. Android utilise son moteur de reconnaissance vocale; selon ton téléphone et ses réglages, l’audio peut être traité par un service réseau. Tu peux arrêter l’écoute depuis la notification ou retirer l’autorisation Microphone dans Android.",
+            13f,
+            top = 4
+        ))
         form.addView(label("Prononciation tolérée :", 13f, top = 8))
         form.addView(nameInput)
         form.addView(prefixInput)
@@ -305,22 +315,19 @@ class MainActivity : Activity() {
                     wakeName = nameInput.text.toString(),
                     responsePrefix = prefixInput.text.toString(),
                     wakeEnabled = enabledSwitch.isChecked,
-                    tolerance = tolerance
+                    tolerance = tolerance,
+                    voiceConsent = consentCheck.isChecked
                 )
                 try {
+                    if (settings.wakeEnabled && !settings.voiceConsent) {
+                        voiceSettingsStore.save(settings.copy(wakeEnabled = false))
+                        VoiceWakeService.stop(this)
+                        status.text = "Coche l’accord microphone pour activer le réveil vocal."
+                        return@setPositiveButton
+                    }
                     voiceSettingsStore.save(settings)
                     if (settings.wakeEnabled) {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
-                            checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
-                        ) {
-                            requestPermissions(
-                                arrayOf(Manifest.permission.RECORD_AUDIO),
-                                REQUEST_VOICE_WAKE_PERMISSION
-                            )
-                        } else {
-                            VoiceWakeService.start(this)
-                            status.text = "Réveil vocal activé : « ${settings.wakeName} »."
-                        }
+                        requestVoicePermissionsOrStart()
                     } else {
                         VoiceWakeService.stop(this)
                         status.text = "Réveil vocal désactivé."
@@ -330,6 +337,34 @@ class MainActivity : Activity() {
                 }
             }
             .show()
+    }
+
+    private fun requestVoicePermissionsOrStart() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(
+                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                REQUEST_VOICE_NOTIFICATION_PERMISSION
+            )
+            return
+        }
+        requestMicrophonePermissionOrStart()
+    }
+
+    private fun requestMicrophonePermissionOrStart() {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_VOICE_WAKE_PERMISSION)
+            return
+        }
+        VoiceWakeService.start(this)
+        status.text = "Réveil vocal activé : « ${voiceSettingsStore.load().wakeName} »."
+    }
+
+    private fun disableVoiceWake(message: String) {
+        voiceSettingsStore.save(voiceSettingsStore.load().copy(wakeEnabled = false))
+        VoiceWakeService.stop(this)
+        status.text = message
     }
 
     private fun showPhoneSkills() {
@@ -689,14 +724,20 @@ class MainActivity : Activity() {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_VOICE_NOTIFICATION_PERMISSION) {
+            if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+                requestMicrophonePermissionOrStart()
+            } else {
+                disableVoiceWake("Autorise les notifications pour voir et arrêter le service vocal.")
+            }
+            return
+        }
         if (requestCode == REQUEST_VOICE_WAKE_PERMISSION) {
             if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
                 VoiceWakeService.start(this)
                 status.text = "Réveil vocal activé : « ${voiceSettingsStore.load().wakeName} »."
             } else {
-                val settings = voiceSettingsStore.load().copy(wakeEnabled = false)
-                voiceSettingsStore.save(settings)
-                status.text = "Permission microphone refusée : le réveil vocal reste désactivé."
+                disableVoiceWake("Permission microphone refusée : le réveil vocal reste désactivé.")
             }
             return
         }
@@ -1162,6 +1203,7 @@ class MainActivity : Activity() {
         const val REQUEST_CONTACTS_PERMISSION = 203
         const val REQUEST_CALL_PERMISSION = 204
         const val REQUEST_MEDIA_PERMISSION = 205
+        const val REQUEST_VOICE_NOTIFICATION_PERMISSION = 206
         const val ACCESSIBILITY_ACTION_DELAY_MS = 350L
     }
 }
