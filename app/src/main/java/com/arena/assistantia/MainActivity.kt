@@ -44,8 +44,10 @@ class MainActivity : Activity() {
     private lateinit var transcript: TextView
     private lateinit var status: TextView
     private lateinit var sendButton: Button
+    private lateinit var transcriptScroll: ScrollView
     private var activeProvider = ApiProvider.OPENAI
     private var ready = false
+    private var legacyInterfaceVisible = false
     private var reminderAwaitingPermission: PhoneSkillAction.Reminder? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -57,7 +59,6 @@ class MainActivity : Activity() {
         ObjectMemory.init(this)
         activeProvider = settingsStore.selectedProvider()
         buildScreen()
-        loadProviderSettings(activeProvider)
         providerSpinner.setSelection(ApiProvider.entries.indexOf(activeProvider), false)
         ready = true
     }
@@ -68,6 +69,211 @@ class MainActivity : Activity() {
     }
 
     private fun buildScreen() {
+        legacyInterfaceVisible = false
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(12), dp(18), dp(16))
+            background = android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+                intArrayOf(0xFFE7EEFF.toInt(), 0xFFF9EAF3.toInt(), 0xFFFFF3DC.toInt())
+            )
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(16), dp(18), dp(16))
+            background = roundedBackground(0xDFFFFFFF.toInt(), 0xBFFFFFFF.toInt(), 28)
+        }
+        val contentParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            0,
+            1f
+        ).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            width = minOf(resources.displayMetrics.widthPixels - dp(36), dp(760))
+        }
+
+        providerSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_item,
+                ApiProvider.entries.map { it.title }
+            ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+            setSelection(ApiProvider.entries.indexOf(activeProvider), false)
+        }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(label("Grand Sage", 21f), weightedParams())
+            addView(providerSpinner, LinearLayout.LayoutParams(dp(150), dp(48)))
+            addView(button("⚙") { showSettingsMenu() }.apply {
+                contentDescription = "Réglages"
+                minWidth = dp(48)
+            })
+        }
+        root.addView(header)
+        root.addView(View(this), LinearLayout.LayoutParams(1, dp(10)))
+
+        content.addView(label("Que puis-je faire pour toi ?", 25f).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(8), 0, dp(4))
+        })
+        content.addView(label("Assistant IA, avec des commandes utiles même hors connexion.", 14f).apply {
+            gravity = Gravity.CENTER
+            setTextColor(0xFF5D6478.toInt())
+            setPadding(0, 0, 0, dp(12))
+        })
+        val suggestions = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        listOf(
+            listOf("✉  Écrire", "💡  Trouver des idées"),
+            listOf("📚  Apprendre", "📱  Ouvrir une application")
+        ).forEach { row ->
+            val rowView = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+            }
+            row.forEach { suggestion ->
+                val suggestionButton = button(suggestion) {
+                    promptInput.setText(
+                        when {
+                            suggestion.contains("application") -> "ouvre "
+                            suggestion.contains("idées") -> "Donne-moi des idées pour "
+                            suggestion.contains("Apprendre") -> "Explique-moi "
+                            else -> "Aide-moi à écrire "
+                        }
+                    )
+                    promptInput.requestFocus()
+                    promptInput.setSelection(promptInput.text.length)
+                }.apply {
+                    gravity = Gravity.CENTER_VERTICAL or Gravity.START
+                    isAllCaps = false
+                    minHeight = dp(54)
+                    background = roundedBackground(0xAFFFFFFF.toInt(), 0x80FFFFFF.toInt(), 18)
+                }
+                rowView.addView(suggestionButton, weightedParams().apply {
+                    setMargins(dp(4), dp(3), dp(4), dp(3))
+                })
+            }
+            suggestions.addView(rowView)
+        }
+        content.addView(suggestions)
+        status = label("Prêt — les commandes locales fonctionnent sans IA.", 13f, top = 8).apply {
+            setTextColor(0xFF59627A.toInt())
+        }
+        content.addView(status)
+
+        transcript = label(
+            "Grand Sage : Bonjour ! Tu peux discuter avec une IA configurée ou essayer « quelle heure est-il ? » hors connexion.",
+            16f,
+            top = 8
+        ).apply {
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            background = roundedBackground(0x8FFFFFFF.toInt(), 0x60FFFFFF.toInt(), 18)
+        }
+        transcriptScroll = ScrollView(this).apply {
+            isFillViewport = false
+            addView(transcript)
+        }
+        content.addView(
+            transcriptScroll,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply {
+                topMargin = dp(10)
+            }
+        )
+
+        val composer = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(4), dp(6), dp(4))
+            background = roundedBackground(0xF5FFFFFF.toInt(), 0xBFFFFFFF.toInt(), 28)
+        }
+        composer.addView(button("+") { showSettingsMenu() }.apply {
+            contentDescription = "Compétences et réglages"
+            minWidth = dp(44)
+        })
+        promptInput = EditText(this).apply {
+            hint = "Demande ce que tu veux"
+            setSingleLine(false)
+            minLines = 1
+            maxLines = 4
+            gravity = Gravity.CENTER_VERTICAL
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            background = null
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+        }
+        composer.addView(
+            promptInput,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        sendButton = button("↑") { sendMessage() }.apply {
+            isAllCaps = false
+            textSize = 21f
+            setTextColor(0xFFFFFFFF.toInt())
+            background = roundedBackground(0xFF7057E8.toInt(), 0xFF7057E8.toInt(), 24)
+            minWidth = dp(48)
+        }
+        composer.addView(sendButton)
+        root.addView(content, contentParams)
+        root.addView(View(this), LinearLayout.LayoutParams(1, dp(10)))
+        root.addView(composer, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            width = minOf(resources.displayMetrics.widthPixels - dp(36), dp(760))
+        })
+        setContentView(root)
+        configureProviderSelection()
+    }
+
+    private fun showSettingsMenu() {
+        val options = arrayOf(
+            "Fournisseurs IA et interface classique",
+            "Compétences téléphone",
+            "Gérer mes rappels",
+            "Activer le contrôle d’écran"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Réglages de Grand Sage")
+            .setItems(options) { _, selected ->
+                when (selected) {
+                    0 -> buildLegacyScreen()
+                    1 -> showPhoneSkills()
+                    2 -> showReminders()
+                    3 -> {
+                        PhoneSkills.openAccessibilitySettings(this)
+                        status.text = "Active le service Grand Sage dans Accessibilité Android et configure son raccourci."
+                    }
+                }
+            }
+            .setNegativeButton("Fermer", null)
+            .show()
+    }
+
+    private fun showPhoneSkills() {
+        AlertDialog.Builder(this)
+            .setTitle("Commandes sans IA")
+            .setItems(arrayOf(
+                "Ouvrir une application",
+                "Chercher sur le Web",
+                "Préparer un SMS",
+                "Ouvrir le composeur",
+                "Créer un rappel"
+            )) { _, selected ->
+                when (selected) {
+                    0 -> showAppPicker()
+                    1 -> showWebSearchDialog()
+                    2 -> showSmsDialog()
+                    3 -> showDialDialog()
+                    4 -> showReminderDialog()
+                }
+            }
+            .setNegativeButton("Fermer", null)
+            .show()
+    }
+
+    private fun buildLegacyScreen() {
+        legacyInterfaceVisible = true
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(18), dp(20), dp(24))
@@ -77,7 +283,8 @@ class MainActivity : Activity() {
             addView(content)
         }
 
-        content.addView(label("Grand Sage", 28f))
+        content.addView(button("←  Retour à la nouvelle interface") { buildScreen() })
+        content.addView(label("Interface classique", 28f))
         content.addView(label("Assistant IA — tes clés restent chiffrées sur cet appareil.", 14f))
         content.addView(label("Fournisseur", 18f, top = 18))
 
@@ -136,6 +343,13 @@ class MainActivity : Activity() {
         sendButton = button("Envoyer") { sendMessage() }
         content.addView(sendButton)
 
+        loadProviderSettings(activeProvider)
+        providerSpinner.setSelection(ApiProvider.entries.indexOf(activeProvider), false)
+        configureProviderSelection()
+        setContentView(scrollView)
+    }
+
+    private fun configureProviderSelection() {
         providerSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onNothingSelected(parent: AdapterView<*>?) = Unit
 
@@ -143,16 +357,19 @@ class MainActivity : Activity() {
                 if (!ready) return
                 val nextProvider = ApiProvider.entries[position]
                 if (nextProvider == activeProvider) return
-                if (!saveSettings(showStatus = false)) {
+                if (legacyInterfaceVisible && !saveSettings(showStatus = false)) {
                     providerSpinner.setSelection(ApiProvider.entries.indexOf(activeProvider))
                     return
                 }
                 activeProvider = nextProvider
                 settingsStore.saveSelectedProvider(activeProvider)
-                loadProviderSettings(activeProvider)
+                if (legacyInterfaceVisible) {
+                    loadProviderSettings(activeProvider)
+                } else {
+                    status.text = "Fournisseur : ${activeProvider.title}. Configure-le dans les réglages."
+                }
             }
         }
-        setContentView(scrollView)
     }
 
     private fun loadProviderSettings(provider: ApiProvider) {
@@ -207,6 +424,16 @@ class MainActivity : Activity() {
             status.text = "Écris un message avant de l'envoyer."
             return
         }
+        val localReply = OfflineCommandInterpreter.localResponse(prompt)
+        if (localReply != null) {
+            appendTranscript("Toi", prompt)
+            appendTranscript("Grand Sage · hors ligne", localReply)
+            conversation.add(ChatMessage("user", prompt))
+            conversation.add(ChatMessage("assistant", localReply))
+            promptInput.text.clear()
+            status.text = "Réponse locale — aucune IA ni connexion n’a été utilisée."
+            return
+        }
         val localAction = try {
             OfflineCommandInterpreter.parse(this, prompt)
         } catch (error: Exception) {
@@ -219,15 +446,11 @@ class MainActivity : Activity() {
             confirmPhoneAction(localAction)
             return
         }
-        if (!saveSettings(showStatus = false)) return
+        if (legacyInterfaceVisible && !saveSettings(showStatus = false)) return
 
-        val configuration = ApiConfiguration(
-            provider = activeProvider,
-            baseUrl = baseUrlInput.text.toString().trim(),
-            model = modelInput.text.toString().trim()
-        )
+        val configuration = settingsStore.load(activeProvider)
         val apiKey = try {
-            val newlyEntered = keyInput.text.toString().trim()
+            val newlyEntered = if (legacyInterfaceVisible) keyInput.text.toString().trim() else ""
             if (newlyEntered.isNotEmpty()) newlyEntered else keyVault.read(activeProvider.name)
         } catch (error: Exception) {
             status.text = error.message ?: "Impossible de lire la clé API."
@@ -582,7 +805,17 @@ class MainActivity : Activity() {
 
     private fun appendTranscript(speaker: String, message: String) {
         transcript.append("\n\n$speaker : $message")
+        if (::transcriptScroll.isInitialized) {
+            transcriptScroll.post { transcriptScroll.fullScroll(View.FOCUS_DOWN) }
+        }
     }
+
+    private fun roundedBackground(fill: Int, stroke: Int, radiusDp: Int) =
+        android.graphics.drawable.GradientDrawable().apply {
+            setColor(fill)
+            setStroke(dp(1), stroke)
+            cornerRadius = dp(radiusDp).toFloat()
+        }
 
     private fun label(text: String, sizeSp: Float, top: Int = 0): TextView =
         TextView(this).apply {

@@ -2,10 +2,24 @@ package com.arena.assistantia
 
 import android.content.Context
 import java.text.Normalizer
+import java.text.DateFormat
 import java.util.Calendar
+import java.util.Date
 import java.util.concurrent.TimeUnit
 
 object OfflineCommandInterpreter {
+    fun localResponse(command: String): String? {
+        return when (normalize(command)) {
+            "quelle heure est il", "quelle heure", "donne moi l heure", "il est quelle heure" ->
+                "Il est ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date())}."
+            "quelle date sommes nous", "quelle est la date", "on est quel jour", "quel jour sommes nous" ->
+                "Nous sommes le ${DateFormat.getDateInstance(DateFormat.FULL).format(Date())}."
+            "aide", "aide hors ligne", "commandes hors ligne", "que peux tu faire hors connexion" ->
+                "Sans IA ni connexion, tu peux demander : « ouvre YouTube », « rappelle-moi de marcher dans 20 minutes », « quelle heure est-il ? », « quelle est la date ? », « retour », « accueil », « ouvre les notifications », « appelle 0612345678 » ou « prépare un SMS à 0612345678 : je serai en retard ». Les actions demandent confirmation; appels et SMS ne sont jamais lancés/envoyés automatiquement."
+            else -> null
+        }
+    }
+
     fun parse(context: Context, command: String): PhoneSkillAction? {
         val normalized = normalize(command)
         if (normalized.isEmpty()) return null
